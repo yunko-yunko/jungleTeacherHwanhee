@@ -8,7 +8,7 @@
 const BASE_MOVEMENT_SPEED = 350;
 const CAMPS = Object.freeze([
   { id: 'blue', label: '푸른 파수꾼', shortLabel: '블루', x: 22, y: 44, initialSpawnSeconds: 55, respawnSeconds: 300, clearSeconds: 20 },
-  { id: 'gromp', label: '두꺼비', shortLabel: '두꺼비', x: 15, y: 38, initialSpawnSeconds: 67, respawnSeconds: 135, clearSeconds: 18 },
+  { id: 'gromp', label: '두꺼비', shortLabel: '두꺼비', x: 13, y: 33, initialSpawnSeconds: 67, respawnSeconds: 135, clearSeconds: 18 },
   { id: 'wolves', label: '어스름 늑대', shortLabel: '늑대', x: 31, y: 56, initialSpawnSeconds: 55, respawnSeconds: 135, clearSeconds: 16 },
   { id: 'raptors', label: '칼날부리', shortLabel: '칼날부리', x: 48, y: 66, initialSpawnSeconds: 55, respawnSeconds: 135, clearSeconds: 16 },
   { id: 'red', label: '붉은 덩굴정령', shortLabel: '레드', x: 39, y: 78, initialSpawnSeconds: 55, respawnSeconds: 300, clearSeconds: 20 },

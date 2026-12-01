@@ -13,6 +13,7 @@ class JungleTracker {
     if (!Array.isArray(camps) || new Set(camps.map(camp => camp.id)).size !== camps.length) throw new TypeError('Camp IDs must be unique.');
     for (const camp of camps) {
       for (const field of ['initialSpawnSeconds', 'respawnSeconds', 'clearSeconds']) {
+        if (field === 'respawnSeconds' && camp[field] === null) continue;
         if (!Number.isFinite(camp[field]) || camp[field] < 0) throw new RangeError(`Invalid camp ${field}.`);
       }
     }
@@ -23,12 +24,12 @@ class JungleTracker {
 
   reset() { this.observations = new Map(); }
 
-  observe(campId, status, gameTime) {
+  observe(campId, status, gameTime, { persistent = false } = {}) {
     validateTime(gameTime);
     if (!this.camps.some(camp => camp.id === campId)) throw new RangeError('Unknown camp.');
-    if (!['alive', 'cleared', 'unknown'].includes(status)) throw new RangeError('Unsupported observation.');
+    if (!['alive', 'absent', 'cleared', 'unknown'].includes(status)) throw new RangeError('Unsupported observation.');
     if (status === 'unknown') this.observations.delete(campId);
-    else this.observations.set(campId, { status, observedAt: gameTime });
+    else this.observations.set(campId, { status, observedAt: gameTime, persistent });
   }
 
   snapshot(gameTime) {
@@ -37,12 +38,20 @@ class JungleTracker {
       const observation = this.observations.get(camp.id);
       const baseline = { ...camp, status: 'unknown', source: 'unknown', observedAt: null, availableAt: camp.initialSpawnSeconds };
       if (!observation) return baseline;
+      // Seeing an empty camp does not reveal its death time. Keep it excluded
+      // until another manual observation, without inventing a respawn clock.
+      if (observation.status === 'absent') {
+        return { ...baseline, status: 'absent', source: 'manual', observedAt: observation.observedAt, availableAt: null };
+      }
       if (observation.status === 'alive') {
         if (observation.observedAt > gameTime) return baseline;
-        if (gameTime - observation.observedAt > this.aliveTtlSeconds) {
+        if (!observation.persistent && gameTime - observation.observedAt > this.aliveTtlSeconds) {
           return { ...baseline, observedAt: observation.observedAt, observationExpired: true };
         }
         return { ...baseline, status: 'alive', source: 'manual', observedAt: observation.observedAt, availableAt: observation.observedAt };
+      }
+      if (camp.respawnSeconds === null) {
+        return { ...baseline, status: 'cleared', source: 'manual', observedAt: observation.observedAt, availableAt: null };
       }
       // This DAG is evaluated: its final finishAt is the estimated release time
       // consumed by the route planner. A timer never confirms camp presence.

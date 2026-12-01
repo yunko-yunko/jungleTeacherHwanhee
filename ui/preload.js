@@ -8,8 +8,10 @@ contextBridge.exposeInMainWorld('jungle', Object.freeze({
     ipcRenderer.on('jungle:state', listener);
     return () => ipcRenderer.removeListener('jungle:state', listener);
   },
-  observeCamp: (campId, status) => invoke('observe', { campId, status }),
+  observeCamp: (campId, status, matchKey) => invoke('observe', { campId, status, matchKey }),
+  toggleCamp: (campId, matchKey) => invoke('toggle-camp', { campId, matchKey }),
   completeNext: target => invoke('complete-next', target),
+  recommendRoute: target => invoke('recommend-route', target),
   updateSettings: settings => invoke('settings', settings),
   setMode: mode => invoke('mode', mode),
   toggleOverlay: () => invoke('toggle-overlay'),

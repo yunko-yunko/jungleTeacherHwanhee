@@ -1,7 +1,7 @@
 'use strict';
 
 const OVERLAY_WIDTH = 360;
-const OVERLAY_HEIGHT = 440;
+const OVERLAY_HEIGHT = 520;
 const EDGE_MARGIN = 24;
 const FALLBACK_WORK_AREA = Object.freeze({ x: 0, y: 0, width: 1280, height: 800 });
 
@@ -82,4 +82,4 @@ function clampBoundsToDisplays(bounds, workAreas) {
   return fitInside(candidate, chosen);
 }
 
-module.exports = { createOverlayBounds, clampBoundsToDisplays };
+module.exports = { createOverlayBounds, clampBoundsToDisplays, OVERLAY_WIDTH, OVERLAY_HEIGHT };

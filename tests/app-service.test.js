@@ -37,7 +37,7 @@ function setup(t, mode = 'live') {
   return { lcu, live, service, clock, camp };
 }
 
-test('Live API can drive the game and planner while LCU is unavailable', (t) => {
+test('Live API can drive game context without automatically calculating a route while LCU is unavailable', (t) => {
   const { lcu, live, service } = setup(t);
   lcu.emit('state', lcuState({ connected: false, phase: 'None', gameId: null, error: '대기 중' }));
   live.emit('data', game());
@@ -46,7 +46,8 @@ test('Live API can drive the game and planner while LCU is unavailable', (t) => 
   assert.equal(state.connection.live, 'connected');
   assert.equal(state.phase, 'InProgress');
   assert.equal(state.game.championName, 'Vi');
-  assert.equal(state.plan.stops.length, 3);
+  assert.equal(state.plan.stops.length, 0);
+  assert.equal(state.recommendation.status, 'idle');
 });
 
 test('Live disconnect clears the current game and route instead of reusing cached live stats', (t) => {
@@ -128,7 +129,8 @@ test('demo data and real transport events remain isolated across mode transition
   service.observeCamp('krugs', 'cleared');
   service.setMode('demo');
   assert.equal(service.snapshot().mode, 'demo');
-  assert.equal(camp('krugs').observedAt, null);
+  assert.equal(camp('krugs').observedAt, 494);
+  assert.equal(camp('krugs').status, 'alive');
   assert.equal(camp('blue').observedAt, 430);
   live.emit('data', game({ time: 9999, team: 'CHAOS' }));
   lcu.emit('state', lcuState({ phase: 'Lobby' }));
@@ -155,8 +157,8 @@ test('settings validate atomically and reject unsupported keys and types', (t) =
   const { service } = setup(t);
   const original = service.snapshot().settings;
   for (const invalid of [
-    null, [], { routeLength: 0 }, { routeLength: 7 }, { routeLength: 2.5 }, { routeLength: '3' },
-    { includeUnknown: 1 }, { team: 'enemy' }, { startCamp: 'baron' }, { password: 'nope' },
+    null, [], { routeLength: 0 }, { routeLength: 17 }, { routeLength: 2.5 }, { routeLength: '3' },
+    { includeUnknown: 1 }, { team: 'enemy' }, { startCamp: 'unknown-pit' }, { password: 'nope' },
     { startCamp: 'red', routeLength: 999 }
   ]) {
     assert.throws(() => service.updateSettings(invalid));

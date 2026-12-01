@@ -4,7 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { AppService } = require('../service/app-service');
 const { OverlayPolicy } = require('./overlay-policy');
-const { createOverlayBounds, clampBoundsToDisplays } = require('./window-layout');
+const { createOverlayBounds, clampBoundsToDisplays, OVERLAY_WIDTH, OVERLAY_HEIGHT } = require('./window-layout');
 protocol.registerSchemesAsPrivileged([{ scheme: 'jungle', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const smoke = process.argv.includes('--smoke');
 const demo = smoke || process.argv.includes('--demo');
@@ -36,7 +36,7 @@ async function overlayBounds() {
   }
   const areas = screen.getAllDisplays().map(display => display.workArea);
   const bounds = saved && Number.isSafeInteger(saved.x) && Number.isSafeInteger(saved.y)
-    ? { x: saved.x, y: saved.y, width: 360, height: 440 }
+    ? { x: saved.x, y: saved.y, width: OVERLAY_WIDTH, height: OVERLAY_HEIGHT }
     : createOverlayBounds(workArea);
   return clampBoundsToDisplays(bounds, areas);
 }
@@ -107,13 +107,13 @@ function trustedSender(event) {
 async function initialize() {
   protocol.handle('jungle', async request => {
     const url = new URL(request.url);
-    const allowed = { '/index.html': 'text/html; charset=utf-8', '/styles.css': 'text/css; charset=utf-8', '/renderer.js': 'text/javascript; charset=utf-8' };
+    const allowed = { '/index.html': 'text/html; charset=utf-8', '/styles.css': 'text/css; charset=utf-8', '/renderer.js': 'text/javascript; charset=utf-8', '/rift-map.js': 'text/javascript; charset=utf-8' };
     if (url.hostname !== 'app' || !Object.hasOwn(allowed, url.pathname)) return new Response('Not found', { status: 404 });
     const body = await fs.readFile(path.join(uiPath, url.pathname.slice(1)));
     return new Response(body, { headers: { 'Content-Type': allowed[url.pathname], 'Content-Security-Policy': contentSecurityPolicy, 'X-Content-Type-Options': 'nosniff' } });
   });
   const { workArea } = screen.getPrimaryDisplay();
-  dashboard = secureWindow({ width: Math.min(420, workArea.width), height: Math.min(500, workArea.height), minWidth: 340, minHeight: 440, title: 'Jungle Teacher', frame: false });
+  dashboard = secureWindow({ width: Math.min(420, workArea.width), height: Math.min(594, workArea.height), minWidth: 340, minHeight: 440, title: 'Jungle Teacher', frame: false });
   overlay = secureWindow({ ...await overlayBounds(), frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, movable: true, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, focusable: true, hasShadow: false, title: 'Jungle Teacher Overlay', alwaysOnTop: true });
   if (process.platform === 'darwin') overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlay.on('move', () => { clearTimeout(positionSaveTimer); positionSaveTimer = setTimeout(saveOverlayPosition, 180); });
@@ -129,7 +129,9 @@ async function initialize() {
     const sender = trustedSender(event);
     switch (action) {
       case 'get-state': return decoratedState();
-      case 'observe': service.observeCamp(payload?.campId, payload?.status); break;
+      case 'observe': service.observeCamp(payload?.campId, payload?.status, payload?.matchKey); break;
+      case 'toggle-camp': service.toggleCamp(payload?.campId, payload?.matchKey); break;
+      case 'recommend-route': await service.recommendRoute(payload); break;
       case 'complete-next': await service.completeNextAndRefresh(payload); break;
       case 'settings': service.updateSettings(payload); break;
       case 'mode': service.setMode(payload); break;
@@ -155,67 +157,103 @@ async function initialize() {
 async function runSmoke() {
   const output = process.env.JUNGLE_ARTIFACT_DIR || (app.isPackaged ? path.join(app.getPath('temp'), 'jungle-teacher-smoke') : path.join(app.getAppPath(), 'artifacts'));
   await fs.mkdir(output, { recursive: true });
-  await dashboard.webContents.executeJavaScript('document.fonts.ready');
-  const initial = await dashboard.webContents.executeJavaScript('window.jungle.getState()');
+  const evaluate = code => dashboard.webContents.executeJavaScript(code);
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  await evaluate('document.fonts.ready.then(() => true)');
   const leagueConnect = await import('league-connect');
   if (typeof leagueConnect.authenticate !== 'function') throw new Error('league-connect 로딩 검증 실패');
-  if (initial.mode !== 'demo' || initial.camps.length !== 6 || !initial.plan.stops.length) throw new Error('초기 체험 상태 검증 실패');
-  await dashboard.webContents.executeJavaScript("window.jungle.updateSettings({startCamp:'wolves',routeLength:3})");
-  await dashboard.webContents.executeJavaScript("document.getElementById('next-complete').click()");
-  await new Promise(resolve => setTimeout(resolve, 120));
-  const progressed = await dashboard.webContents.executeJavaScript('window.jungle.getState()');
-  if (progressed.camps.find(camp => camp.id === 'wolves').status !== 'respawning' || progressed.plan.stops.some(stop => stop.campId === 'wolves')) throw new Error('처치 완료와 다음 동선 검증 실패');
-  await dashboard.webContents.executeJavaScript("window.jungle.observeCamp('wolves','alive')");
-  const settingsHidden = await dashboard.webContents.executeJavaScript("getComputedStyle(document.getElementById('settings-panel')).display === 'none'");
-  if (!settingsHidden) throw new Error('기본 화면 설정 숨김 검증 실패');
-  await dashboard.webContents.executeJavaScript("document.getElementById('settings-toggle').click()");
-  const settingsOpened = await dashboard.webContents.executeJavaScript("getComputedStyle(document.getElementById('settings-panel')).display !== 'none'");
-  if (!settingsOpened) throw new Error('설정 열기 검증 실패');
-  await dashboard.webContents.executeJavaScript("document.getElementById('settings-toggle').click()");
-  await dashboard.webContents.executeJavaScript('window.jungle.toggleOverlay()');
-  if (!overlay.isVisible()) throw new Error('오버레이 표시 검증 실패');
-  const movable = await dashboard.webContents.executeJavaScript('window.jungle.getState()');
-  if (movable.overlay.locked || !overlay.isMovable()) throw new Error('기본 드래그 상태 검증 실패');
-  const locked = await dashboard.webContents.executeJavaScript('window.jungle.toggleLock()');
-  if (!locked.overlay.locked) throw new Error('오버레이 잠금 IPC 검증 실패');
-  await dashboard.webContents.executeJavaScript('window.jungle.toggleLock()');
+  const initial = await evaluate('window.jungle.getState()');
+  if (initial.mode !== 'demo' || initial.camps.length !== 16 || initial.plan.stops.length || initial.recommendation.status !== 'idle') throw new Error('요청 전 빈 동선 검증 실패');
+  if (!(await evaluate("document.querySelectorAll('.map-camp').length === 16 && Boolean(document.querySelector('[data-camp-id=grubs]'))"))) throw new Error('초기 미니맵 캠프 배치 검증 실패');
+  let calculations = 0;
+  const originalPlanner = service.planner;
+  service.planner = args => { calculations++; return originalPlanner(args); };
+  const marker = id => `document.querySelector('.map-camp[data-camp-id="${id}"]')`;
+  async function clickMarker(id) {
+    await evaluate(`${marker(id)}.click()`);
+    await pause(70);
+  }
+  await clickMarker('raptors');
+  const missing = service.snapshot().camps.find(camp => camp.id === 'raptors');
+  if (missing.status !== 'absent' || missing.availableAt !== null || calculations) throw new Error('없음 입력에 임의 타이머 생성 금지 검증 실패');
+  service.demoStartedAt -= 800_000;
+  service.publish();
+  await pause(100);
+  if (!(await evaluate(`Boolean(${marker('baron')}) && !${marker('grubs')}`))) throw new Error('상단 둥지 교체 검증 실패');
+  for (const id of ['wolves', 'red', 'krugs']) await clickMarker(id);
+  await evaluate("document.getElementById('pick-origin').click()");
+  await clickMarker('wolves');
+  const selected = ['wolves', 'raptors', 'dragon', 'red-raptors', 'red-blue', 'baron'];
+  for (const id of selected) await clickMarker(id);
+  const confirmed = service.snapshot();
+  if (confirmed.settings.startCamp !== 'wolves' || confirmed.camps.filter(camp => camp.status === 'alive').length !== selected.length || confirmed.plan.stops.length || calculations) throw new Error('출발 위치, 캠프 선택과 자동 계산 금지 검증 실패');
+  await evaluate("document.getElementById('recommend-route').click()");
+  await pause(120);
+  const requested = await evaluate('window.jungle.getState()');
+  if (calculations !== 1 || requested.recommendation.status !== 'ready' || !requested.plan.optimal || requested.plan.stops.length !== selected.length || !requested.plan.stops.every(stop => selected.includes(stop.campId))) throw new Error('요청 버튼 최적 동선 검증 실패');
+  const numberMarkers = await evaluate("Array.from(document.querySelectorAll('.map-camp.on-route'), button => [button.dataset.campId, Number(button.querySelector('.camp-mark').textContent)])");
+  if (numberMarkers.length !== selected.length || numberMarkers.some(([id, number]) => requested.plan.stops[number - 1]?.campId !== id) || !requested.plan.path.some(id => id.startsWith('river-'))) throw new Error('미니맵 방문 순서와 강을 건너는 경로 검증 실패');
+  const frozen = requested.plan.stops.map(stop => [stop.campId, stop.arrivalAt, stop.finishAt]);
+  await pause(1150);
+  const ticked = service.snapshot();
+  if (calculations !== 1 || JSON.stringify(ticked.plan.stops.map(stop => [stop.campId, stop.arrivalAt, stop.finishAt])) !== JSON.stringify(frozen)) throw new Error('주기 갱신 중 동선 고정 검증 실패');
+  await evaluate("document.getElementById('settings-toggle').click()");
+  if (!(await evaluate("!document.getElementById('settings-panel').hidden"))) throw new Error('설정 열기 검증 실패');
+  await evaluate("document.getElementById('settings-toggle').click()");
+  await evaluate('window.jungle.toggleOverlay()');
+  if (!overlay.isVisible() || !overlay.isMovable() || initial.overlay.locked) throw new Error('오버레이 표시 및 이동 검증 실패');
+  const locked = await evaluate('window.jungle.toggleLock()');
+  if (!locked.overlay.locked) throw new Error('오버레이 잠금 검증 실패');
+  await evaluate('window.jungle.toggleLock()');
   const original = overlay.getBounds();
   const moved = clampBoundsToDisplays({ ...original, x: original.x - 48, y: original.y + 32 }, screen.getAllDisplays().map(display => display.workArea));
   overlay.setBounds(moved);
-  const actual = overlay.getBounds();
-  if (actual.x !== moved.x || actual.y !== moved.y) throw new Error('네이티브 창 이동 검증 실패');
+  if (overlay.getBounds().x !== moved.x || overlay.getBounds().y !== moved.y) throw new Error('창 이동 검증 실패');
   overlay.setBounds(original);
-  await new Promise(resolve => setTimeout(resolve, 350));
-  for (const [name, win] of [['dashboard', dashboard], ['overlay', overlay]]) {
-    const image = await win.webContents.capturePage();
-    await fs.writeFile(path.join(output, `${name}.png`), image.toPNG());
+  async function capture(name, win) {
+    win.showInactive();
+    await win.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    await fs.writeFile(path.join(output, name + '.png'), (await win.webContents.capturePage()).toPNG());
   }
-  const security = await dashboard.webContents.executeJavaScript("({ node: typeof require, bridge: typeof jungle, title: document.title, text: document.body.innerText.length, horizontalOverflow: document.documentElement.scrollWidth > innerWidth })");
-  if (security.node !== 'undefined' || security.bridge !== 'object' || security.text < 40 || security.horizontalOverflow) throw new Error(`렌더러 검증 실패: ${JSON.stringify(security)}`);
-  const overlayUi = await overlay.webContents.executeJavaScript("({ background: getComputedStyle(document.querySelector('.app-shell')).backgroundColor, drag: getComputedStyle(document.querySelector('.titlebar')).getPropertyValue('-webkit-app-region'), buttonDrag: getComputedStyle(document.getElementById('close-button')).getPropertyValue('-webkit-app-region'), horizontalOverflow: document.documentElement.scrollWidth > innerWidth, nextCamp: document.getElementById('next-camp').textContent, legacyMap: !!document.getElementById('jungle-map') })");
-  if (!overlayUi.background.startsWith('rgba') || overlayUi.drag !== 'drag' || overlayUi.buttonDrag !== 'no-drag' || overlayUi.horizontalOverflow || overlayUi.legacyMap || !overlayUi.nextCamp.trim()) throw new Error(`오버레이 UI 검증 실패: ${JSON.stringify(overlayUi)}`);
+  await capture('dashboard', dashboard);
+  await capture('overlay', overlay);
+  const firstId = requested.plan.stops[0].campId;
+  await evaluate("document.getElementById('next-complete').click()");
+  await pause(100);
+  const progressed = service.snapshot();
+  if (calculations !== 1 || progressed.camps.find(camp => camp.id === firstId).status !== 'respawning' || JSON.stringify(progressed.plan.stops.map(stop => stop.campId)) !== JSON.stringify(requested.plan.stops.slice(1).map(stop => stop.campId))) throw new Error('저장된 동선 진행 검증 실패');
   const latest = decoratedState();
   overlay.webContents.send('jungle:state', { ...latest, revision: latest.revision - 1, plan: { ...latest.plan, stops: [{ ...latest.plan.stops[0], label: '오래된 응답' }] } });
-  await new Promise(resolve => setTimeout(resolve, 50));
-  const staleIgnored = await overlay.webContents.executeJavaScript("document.getElementById('next-camp').textContent !== '오래된 응답'");
-  if (!staleIgnored) throw new Error('오래된 응답 무시 검증 실패');
+  await pause(50);
+  if (!(await overlay.webContents.executeJavaScript("!document.getElementById('next-camp').textContent.includes('오래된 응답')"))) throw new Error('오래된 응답 무시 검증 실패');
   for (const camp of service.snapshot().camps) service.observeCamp(camp.id, 'cleared');
-  await new Promise(resolve => setTimeout(resolve, 50));
-  const cooldown = service.snapshot();
-  const cooldownUi = await overlay.webContents.executeJavaScript("({ title: document.getElementById('next-camp').textContent, disabled: document.getElementById('next-complete').disabled, targets: document.getElementById('route-steps').children.length })");
-  if (cooldown.plan.stops.length || cooldownUi.targets || !cooldownUi.disabled || cooldownUi.title !== '정글 재생성 대기') throw new Error('재생성 전 전체 제외 검증 실패');
-  await fs.writeFile(path.join(output, 'cooldown.png'), (await overlay.webContents.capturePage()).toPNG());
-  // Advance only the demo clock, then let the real 1s app timer recalculate.
-  service.demoStartedAt -= (cooldown.plan.nextAvailableAt - cooldown.game.time + 0.2) * 1000;
-  await new Promise(resolve => setTimeout(resolve, 1150));
-  const returned = service.snapshot();
-  if (!returned.plan.stops.length || returned.plan.stops.some(stop => ['blue', 'red'].includes(stop.campId))) throw new Error('주기적 재계산과 캠프별 재생성 검증 실패');
+  if (service.snapshot().plan.stops.length || calculations !== 1) throw new Error('수동 상태 변경 시 자동 재추천 금지 검증 실패');
+  await evaluate("document.getElementById('recommend-route').click()");
+  await pause(100);
+  const empty = service.snapshot();
+  if (calculations !== 2 || empty.recommendation.status !== 'empty' || empty.plan.stops.length) throw new Error('없는 캠프 제외 검증 실패');
+  await capture('cooldown', overlay);
+  service.demoStartedAt -= (empty.plan.nextAvailableAt - empty.game.time + 0.2) * 1000;
+  await pause(1150);
+  const elapsed = service.snapshot();
+  if (calculations !== 2 || elapsed.plan.stops.length) throw new Error('재생성 후 자동 재추천 금지 검증 실패');
+  const available = elapsed.camps.find(camp => camp.status === 'estimated' && camp.availableAt <= elapsed.game.time);
+  if (!available) throw new Error('재확인 대상 준비 실패');
+  await clickMarker(available.id);
+  if (calculations !== 2 || service.snapshot().plan.stops.length) throw new Error('재확인만으로 자동 계산 금지 검증 실패');
+  await evaluate("document.getElementById('recommend-route').click()");
+  await pause(100);
+  const reRequested = service.snapshot();
+  if (calculations !== 3 || reRequested.plan.stops.length !== 1 || reRequested.plan.stops[0].campId !== available.id) throw new Error('재요청 시 확인된 캠프만 선택 검증 실패');
+  await capture('confirmed-only', overlay);
+  const security = await evaluate("({node:typeof require,bridge:typeof jungle,horizontalOverflow:document.documentElement.scrollWidth>innerWidth})");
+  const overlayUi = await overlay.webContents.executeJavaScript("({background:getComputedStyle(document.querySelector('.app-shell')).backgroundColor,drag:getComputedStyle(document.querySelector('.titlebar')).getPropertyValue('-webkit-app-region'),buttonDrag:getComputedStyle(document.getElementById('close-button')).getPropertyValue('-webkit-app-region'),horizontalOverflow:document.documentElement.scrollWidth>innerWidth})");
+  if (security.node !== 'undefined' || security.bridge !== 'object' || security.horizontalOverflow || overlayUi.horizontalOverflow || overlayUi.drag !== 'drag' || overlayUi.buttonDrag !== 'no-drag' || !overlayUi.background.startsWith('rgba')) throw new Error('렌더러 및 반투명 드래그 검증 실패');
   let rejected = false;
-  try { await dashboard.webContents.executeJavaScript("window.jungle.updateSettings({routeLength:999})"); } catch { rejected = true; }
-  if (!rejected) throw new Error('IPC 입력 검증 실패');
-  if (smokeErrors.length) throw new Error(`렌더러 오류: ${smokeErrors.join(', ')}`);
-  await fs.writeFile(path.join(output, 'smoke-result.json'), JSON.stringify({ passed: true, checks: ['demo', 'route', 'complete-next button', 'all cooldown targets excluded', 'periodic respawn recheck', 'stale response ignored', 'collapsed settings', 'overlay visibility', 'default draggable', 'native movement', 'click-through toggle', 'translucent background', 'drag region', 'input validation', 'renderer isolation', 'minimal layout'], security, overlayUi, cooldownUi }, null, 2));
-  console.log(`Electron smoke 통과: ${output}`);
+  try { await evaluate("window.jungle.updateSettings({routeLength:999})"); } catch { rejected = true; }
+  if (!rejected || smokeErrors.length) throw new Error('입력 또는 렌더러 오류 검증 실패: ' + smokeErrors.join(', '));
+  await fs.writeFile(path.join(output, 'smoke-result.json'), JSON.stringify({ passed: true, checks: ['both teams and neutral camps on minimap','upper pit rotation','manual camp toggles','origin selected on minimap','explicit recommendation button','numbered visits and river path','exact optimal plan','frozen order and ETA across ticks','cached completion progression','no automatic replan after input or respawn','explicit re-confirmation','active camps only','stale response ignored','settings','native movement','overlay lock','translucent drag region','renderer isolation','input validation'], calculations, security, overlayUi }, null, 2));
+  console.log('Electron smoke 통과: ' + output);
   app.quit();
 }
 

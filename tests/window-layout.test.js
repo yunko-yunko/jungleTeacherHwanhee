@@ -17,17 +17,17 @@ function assertContained(bounds, area) {
 }
 
 test('initial compact overlay uses a 24px top and right margin', () => {
-  assert.deepEqual(createOverlayBounds(PRIMARY), { x: 1536, y: 24, width: 360, height: 440 });
+  assert.deepEqual(createOverlayBounds(PRIMARY), { x: 1536, y: 24, width: 360, height: 520 });
 });
 
 test('initial placement respects negative monitor coordinates and desktop work area', () => {
-  assert.deepEqual(createOverlayBounds(LEFT), { x: -384, y: -96, width: 360, height: 440 });
+  assert.deepEqual(createOverlayBounds(LEFT), { x: -384, y: -96, width: 360, height: 520 });
   assertContained(createOverlayBounds(ABOVE), ABOVE);
 });
 
 test('saved position is restored but compact dimensions ignore corrupted or old sizes', () => {
   assert.deepEqual(createOverlayBounds(PRIMARY, { x: 80, y: 110, width: 999999, height: 'old' }),
-    { x: 80, y: 110, width: 360, height: 440 });
+    { x: 80, y: 110, width: 360, height: 520 });
 });
 
 test('saved position is restored only as a valid integer coordinate pair', () => {
@@ -40,7 +40,7 @@ test('saved position is restored only as a valid integer coordinate pair', () =>
 
 test('offscreen saved position clamps fully into the requested work area', () => {
   assert.deepEqual(createOverlayBounds(PRIMARY, { x: 5000, y: -5000 }),
-    { x: 1560, y: 0, width: 360, height: 440 });
+    { x: 1560, y: 0, width: 360, height: 520 });
 });
 
 test('small displays shrink the overlay to actual available dimensions', () => {
@@ -77,8 +77,8 @@ test('vertical monitor placement survives restore and clamps to its work area', 
 test('bad persisted geometry and invalid work areas fall back to safe compact geometry', () => {
   const result = clampBoundsToDisplays({ x: 'bad', y: 0, width: NaN, height: Infinity },
     [null, { x: 0, y: 0, width: -1, height: 500 }, PRIMARY]);
-  assert.deepEqual(result, { x: 1536, y: 24, width: 360, height: 440 });
-  assert.deepEqual(clampBoundsToDisplays(null, []), { x: 896, y: 24, width: 360, height: 440 });
+  assert.deepEqual(result, { x: 1536, y: 24, width: 360, height: 520 });
+  assert.deepEqual(clampBoundsToDisplays(null, []), { x: 896, y: 24, width: 360, height: 520 });
   assertContained(createOverlayBounds(null), { x: 0, y: 0, width: 1280, height: 800 });
 });
 

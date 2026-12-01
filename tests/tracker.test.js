@@ -34,6 +34,53 @@ test('manual clear uses lifecycle DAG to estimate a respawn without confirming p
   assert.equal(camp(tracker, 'blue', 900).status, 'estimated');
 });
 
+test('manual absence records current presence only and never invents a death or respawn timer', () => {
+  const tracker = new JungleTracker();
+  tracker.observe('gromp', 'absent', 500);
+  for (const time of [500, 501, 635, 10000]) {
+    const absent = camp(tracker, 'gromp', time);
+    assert.equal(absent.status, 'absent');
+    assert.equal(absent.source, 'manual');
+    assert.equal(absent.observedAt, 500);
+    assert.equal(absent.availableAt, null);
+    assert.equal(Object.hasOwn(absent, 'lifecycleTasks'), false);
+  }
+});
+
+test('an absent camp can be confirmed alive immediately without waiting a guessed respawn duration', () => {
+  const tracker = new JungleTracker();
+  tracker.observe('blue', 'absent', 500);
+  tracker.observe('blue', 'alive', 501);
+  const alive = camp(tracker, 'blue', 501);
+  assert.equal(alive.status, 'alive');
+  assert.equal(alive.source, 'manual');
+  assert.equal(alive.observedAt, 501);
+  assert.equal(alive.availableAt, 501);
+  assert.equal(Object.hasOwn(alive, 'lifecycleTasks'), false);
+  assert.equal(camp(tracker, 'blue', 532).status, 'unknown');
+});
+
+test('a slightly older game clock preserves absence instead of reviving an unobserved camp', () => {
+  const tracker = new JungleTracker();
+  tracker.observe('red', 'absent', 500);
+  const earlier = camp(tracker, 'red', 499.8);
+  assert.equal(earlier.status, 'absent');
+  assert.equal(earlier.observedAt, 500);
+  assert.equal(earlier.availableAt, null);
+  assert.equal(Object.hasOwn(earlier, 'lifecycleTasks'), false);
+});
+
+test('absence can be deselected or reset without retaining manual evidence', () => {
+  const tracker = new JungleTracker();
+  tracker.observe('wolves', 'absent', 500);
+  tracker.observe('wolves', 'unknown', 501);
+  assert.equal(camp(tracker, 'wolves', 501).status, 'unknown');
+  assert.equal(camp(tracker, 'wolves', 501).observedAt, null);
+  tracker.observe('red', 'absent', 501);
+  tracker.reset();
+  assert.ok(tracker.snapshot(501).every(item => item.status === 'unknown' && item.observedAt === null));
+});
+
 test('unknown observation and reset remove previous evidence', () => {
   const tracker = new JungleTracker();
   tracker.observe('gromp', 'cleared', 100);

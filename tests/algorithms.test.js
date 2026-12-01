@@ -87,7 +87,8 @@ test('planner can leave a respawning current camp for a faster available target'
 test('unknown filter never treats unobserved camps as confirmed alive', () => {
   const camps = CAMPS.map(camp => ({ ...camp, status: 'unknown' }));
   assert.equal(planRoute({ camps, includeUnknown: false }).stops.length, 0);
-  const route = planRoute({ camps, gameTime: 180 });
+  assert.equal(planRoute({ camps, gameTime: 180 }).stops.length, 0);
+  const route = planRoute({ camps, gameTime: 180, includeUnknown: true });
   assert.ok(route.stops.length > 0);
   assert.ok(route.stops.every(stop => stop.uncertain));
 });
